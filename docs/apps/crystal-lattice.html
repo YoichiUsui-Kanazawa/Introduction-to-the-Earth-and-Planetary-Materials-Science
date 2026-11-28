@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>結晶格子ビューア｜基礎地球惑星物質学</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #222; --muted: #666; --line: #d8d5cc;
+    --accent: #2f5d8a; --accent-soft: #e4edf6; --ok: #2e7d4f; --ng: #b23b3b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; color: var(--ink); background: var(--bg); }
+  .app { display: flex; height: 100vh; }
+  .view { position: relative; flex: 1 1 auto; min-width: 0; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; background: radial-gradient(circle at 50% 40%, #ffffff 0%, #eeece6 100%); }
+  canvas:active { cursor: grabbing; }
+  .overlay { position: absolute; left: 12px; top: 10px; font-size: 14px; pointer-events: none; }
+  .overlay .title { font-weight: 700; font-size: 16px; }
+  .overlay .sym { margin-top: 4px; padding: 4px 8px; background: rgba(255,255,255,.85); border-radius: 6px; display: inline-block; }
+  .info { position: absolute; left: 12px; bottom: 12px; max-width: 70%; background: rgba(255,255,255,.92); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; display: none; }
+  .zoom { position: absolute; right: 10px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .zoom button { width: 36px; height: 36px; font-size: 18px; }
+  .panel { width: 340px; flex: 0 0 340px; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 10px 14px 24px; font-size: 14px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+  .tabs button { flex: 1; padding: 8px; border: 1px solid var(--line); background: #f3f2ee; border-radius: 6px; font-size: 15px; cursor: pointer; }
+  .tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 10px; padding: 8px 10px 10px; }
+  legend { font-weight: 700; padding: 0 4px; }
+  label { display: inline-flex; align-items: center; gap: 4px; margin: 3px 10px 3px 0; cursor: pointer; }
+  select, input[type=number] { font-size: 15px; padding: 3px 4px; }
+  input[type=number] { width: 52px; }
+  input[type=range] { width: 100%; }
+  button { font-size: 14px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fafaf7; cursor: pointer; }
+  button:hover { background: var(--accent-soft); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+  .note { color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .ov { text-decoration: overline; }
+  table.count { border-collapse: collapse; width: 100%; margin-top: 6px; font-size: 13px; }
+  table.count th, table.count td { border: 1px solid var(--line); padding: 3px 5px; text-align: center; }
+  .legend-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 3px; border: 3px solid; }
+  .feedback { margin-top: 8px; padding: 8px; border-radius: 6px; display: none; line-height: 1.5; }
+  .feedback.ok { display: block; background: #e6f4ec; color: var(--ok); }
+  .feedback.ng { display: block; background: #f8e8e8; color: var(--ng); }
+  .score { font-size: 15px; font-weight: 700; }
+  details summary { cursor: pointer; color: var(--accent); }
+  .hidden { display: none !important; }
+  @media (max-width: 760px) {
+    .app { flex-direction: column; height: auto; }
+    .view { height: 62vh; flex: none; }
+    .panel { width: 100%; flex: none; border-left: none; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="view">
+    <canvas id="cv"></canvas>
+    <div class="overlay">
+      <div class="title" id="ovTitle"></div>
+      <div class="sym" id="ovSym"></div>
+    </div>
+    <div class="info" id="info"></div>
+    <div class="zoom">
+      <button id="zoomIn" title="拡大">＋</button>
+      <button id="zoomOut" title="縮小">－</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="tabs">
+      <button id="tabExplore" class="active">観察</button>
+      <button id="tabPractice">練習：ミラー指数</button>
+    </div>
+
+    <!-- ===== 観察モード ===== -->
+    <div id="explorePanel">
+      <fieldset>
+        <legend>構造</legend>
+        <div class="row">
+          <select id="struct">
+            <option value="sc">単純立方格子</option>
+            <option value="fcc">面心立方格子</option>
+            <option value="nacl" selected>岩塩 NaCl</option>
+            <option value="cscl">CsCl</option>
+          </select>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="showAtoms" checked>原子</label>
+          <label><input type="checkbox" id="showLattice">格子点</label>
+          <label><input type="checkbox" id="showCell" checked>単位胞の枠</label>
+          <label><input type="checkbox" id="smallAtoms">原子を小さく表示</label>
+        </div>
+        <div class="row">
+          並べる数
+          <select id="ncell">
+            <option value="1" selected>1×1×1</option>
+            <option value="2">2×2×2</option>
+            <option value="3">3×3×3</option>
+          </select>
+        </div>
+        <details id="structNote"><summary>解説を表示</summary><div class="note" id="structText"></div></details>
+        <p class="note">原子をタップすると分率座標が表示されます。ドラッグで回転できます。</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>単位胞の中の原子を数える</legend>
+        <label><input type="checkbox" id="countMode">数え方を表示（1×1×1 のとき）</label>
+        <div id="countBox" class="hidden">
+          <div class="note">
+            <span class="legend-dot" style="border-color:#e0457b"></span>頂点 1/8
+            <span class="legend-dot" style="border-color:#f29d1a"></span>稜 1/4
+            <span class="legend-dot" style="border-color:#2b9c5a"></span>面 1/2
+            <span class="legend-dot" style="border-color:#5a4fcf"></span>内部 1
+          </div>
+          <table class="count" id="countTable"></table>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>ミラー指数の面</legend>
+        <label><input type="checkbox" id="planeOn">面を表示</label>
+        <div class="row">
+          ( <input type="number" id="ph" value="1" min="-3" max="3" step="1">
+          <input type="number" id="pk" value="1" min="-3" max="3" step="1">
+          <input type="number" id="pl" value="1" min="-3" max="3" step="1"> )
+        </div>
+        <div class="row">
+          <button data-hkl="1,0,0">(100)</button>
+          <button data-hkl="1,1,0">(110)</button>
+          <button data-hkl="1,1,1">(111)</button>
+          <button data-hkl="2,0,0">(200)</button>
+        </div>
+        <label><input type="checkbox" id="planeFamily">平行な面の族をすべて表示</label>
+        <div class="note" id="planeText"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>見る方向</legend>
+        <div class="row">
+          <button data-view="100">[100] から見る</button>
+          <button data-view="111">[111] から見る</button>
+          <button data-view="111side">[111] を縦にして横から</button>
+          <button data-view="default">斜めから</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>[111] 方向につぶす</legend>
+        <input type="range" id="alpha" min="90" max="105" step="0.1" value="90">
+        <div class="row">
+          <span>稜の角度 α = <b id="alphaVal">90.0°</b></span>
+          <button id="alphaCalcite">方解石の値（101.9°）</button>
+          <button id="alphaReset">元に戻す</button>
+        </div>
+        <label><input type="checkbox" id="showAxes">回転対称軸を表示</label>
+        <p class="note">立方体の単位胞を [111] 方向（体対角線）につぶすと菱面体になります。分率座標は変わりません。</p>
+      </fieldset>
+    </div>
+
+    <!-- ===== 練習モード ===== -->
+    <div id="practicePanel" class="hidden">
+      <fieldset>
+        <legend>この面のミラー指数は？</legend>
+        <p class="note">図の面について、原点 O からの a, b, c 軸との切片を読み、逆数をとって最小の整数比にしてください。軸に平行なら 0、負の向きならマイナスを入力します。</p>
+        <div class="row">
+          <label><input type="radio" name="level" value="basic" checked>基本</label>
+          <label><input type="radio" name="level" value="adv">応用（負・2 を含む）</label>
+        </div>
+        <div class="row" style="font-size:18px">
+          ( <input type="number" id="ah" step="1">
+          <input type="number" id="ak" step="1">
+          <input type="number" id="al" step="1"> )
+        </div>
+        <div class="row">
+          <button class="primary" id="check">答え合わせ</button>
+          <button id="hint">ヒント</button>
+          <button id="reveal">答えを見る</button>
+          <button id="next">次の問題</button>
+        </div>
+        <div class="feedback" id="feedback"></div>
+        <p class="score" id="score">正解 0 ／ 0 問</p>
+      </fieldset>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+// ---------- 構造データ（分率座標） ----------
+const H = 0.5;
+const LATTICES = {
+  P: [[0,0,0]],
+  F: [[0,0,0],[H,H,0],[H,0,H],[0,H,H]],
+};
+const STRUCTS = {
+  sc:   { name: "単純立方格子", lattice: "P", basis: [{el: "A", p: [0,0,0]}],
+          text: "格子点に原子を1個ずつ置いたもの。格子点と原子の位置が一致します。" },
+  fcc:  { name: "面心立方格子", lattice: "F", basis: [{el: "A", p: [0,0,0]}],
+          text: "頂点と各面の中心に格子点がある格子。銅や金などの金属がこの並び方をします。" },
+  nacl: { name: "岩塩 NaCl", lattice: "F", basis: [{el: "Na", p: [0,0,0]}, {el: "Cl", p: [H,0,0]}],
+          text: "面心立方格子 ＋ 中身「Na (0, 0, 0) と Cl (½, 0, 0) の2個」。格子点1つごとに Na と Cl が1組ずつ置かれています。" },
+  cscl: { name: "CsCl", lattice: "P", basis: [{el: "Cs", p: [0,0,0]}, {el: "Cl", p: [H,H,H]}],
+          text: "単純立方格子 ＋ 中身「Cs (0, 0, 0) と Cl (½, ½, ½) の2個」。中心の原子は頂点の原子と種類が違うので、体心立方格子ではありません。格子点は頂点だけです。" },
+};
+const ELEMENTS = {
+  A:  { r: 0.13, color: "#7f8fa6", label: "原子" },
+  Na: { r: 0.12, color: "#8e6fd1", label: "Na" },
+  Cl: { r: 0.18, color: "#3fae6a", label: "Cl" },
+  Cs: { r: 0.19, color: "#d9822b", label: "Cs" },
+};
+const POS_COLORS = { 3: "#e0457b", 2: "#f29d1a", 1: "#2b9c5a", 0: "#5a4fcf" };
+const POS_NAMES = { 3: "頂点", 2: "稜", 1: "面", 0: "内部" };
+const POS_SHARE = { 3: 1/8, 2: 1/4, 1: 1/2, 0: 1 };
+
+// ---------- 状態 ----------
+const S = {
+  mode: "explore",
+  struct: "nacl", n: 1, showAtoms: true, showLattice: false, showCell: true,
+  small: false, count: false, planeOn: false, h: 1, k: 1, l: 1, family: false,
+  alpha: 90, showAxes: false,
+  zoom: 1, selected: null,
+  V: null,
+  // 練習
+  q: null, level: "basic", hintOn: false, revealed: false, nRight: 0, nTotal: 0, counted: false,
+};
+
+// ---------- ベクトル ----------
+const add = (a,b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const sub = (a,b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const mul = (a,s) => [a[0]*s, a[1]*s, a[2]*s];
+const dot = (a,b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = a => { const L = Math.hypot(a[0],a[1],a[2]) || 1; return [a[0]/L, a[1]/L, a[2]/L]; };
+const matVec = (M,v) => [dot(M[0],v), dot(M[1],v), dot(M[2],v)];
+const matMul = (A,B) => A.map(r => [0,1,2].map(j => r[0]*B[0][j] + r[1]*B[1][j] + r[2]*B[2][j]));
+function rotAxis(ax, t) {
+  const [x,y,z] = norm(ax), c = Math.cos(t), s = Math.sin(t), C = 1 - c;
+  return [[c+x*x*C, x*y*C-z*s, x*z*C+y*s],
+          [y*x*C+z*s, c+y*y*C, y*z*C-x*s],
+          [z*x*C-y*s, z*y*C+x*s, c+z*z*C]];
+}
+function lookAt(z, up) {
+  z = norm(z);
+  let x = cross(up, z);
+  if (Math.hypot(...x) < 1e-6) x = cross([0,1,0], z);
+  x = norm(x);
+  const y = cross(z, x);
+  return [x, y, z];
+}
+
+// ---------- 格子（[111] 方向の圧縮） ----------
+// 立方体の稜ベクトル e_i を M = I - (1-f) n n^T で変換する（n = [111]/√3）。
+// a_i = e_i - c(1,1,1), c = (1-f)/3。稜の角度 α から c を求める。
+function cellVectors(alphaDeg) {
+  const k = Math.cos(alphaDeg * Math.PI / 180);
+  let c = 0;
+  if (Math.abs(k) > 1e-9) {
+    const A = 3 * (1 - k), B = -2 * (1 - k), C = -k;
+    c = (-B - Math.sqrt(B*B - 4*A*C)) / (2*A);
+  }
+  return [[1-c, -c, -c], [-c, 1-c, -c], [-c, -c, 1-c]];
+}
+let CELL = cellVectors(90);
+const frac2cart = f => add(add(mul(CELL[0], f[0]), mul(CELL[1], f[1])), mul(CELL[2], f[2]));
+const isCubic = () => Math.abs(S.alpha - 90) < 0.05;
+
+// ---------- 原子・格子点の生成 ----------
+const EPS = 1e-6;
+function inBox(p, n) { return p.every(v => v > -EPS && v < n + EPS); }
+function keyOf(p) { return p.map(v => Math.round(v * 1000)).join(","); }
+function genSites(n) {
+  const st = STRUCTS[S.struct], lat = LATTICES[st.lattice];
+  const atoms = [], lpts = [], seenA = new Set(), seenL = new Set();
+  for (let i = -1; i <= n; i++) for (let j = -1; j <= n; j++) for (let k = -1; k <= n; k++) {
+    for (const lp of lat) {
+      const L = [i + lp[0], j + lp[1], k + lp[2]];
+      if (inBox(L, n)) { const key = keyOf(L); if (!seenL.has(key)) { seenL.add(key); lpts.push(L); } }
+      for (const b of st.basis) {
+        const P = add(L, b.p);
+        if (inBox(P, n)) { const key = keyOf(P); if (!seenA.has(key)) { seenA.add(key); atoms.push({ el: b.el, f: P }); } }
+      }
+    }
+  }
+  return { atoms, lpts };
+}
+function posType(f) { // 1×1×1 の単位胞で、境界上にある座標の数（3:頂点, 2:稜, 1:面, 0:内部）
+  return f.filter(v => Math.abs(v) < EPS || Math.abs(v - 1) < EPS).length;
+}
+
+// ---------- 分数表記 ----------
+function fracStr(v) {
+  const t = Math.round(v * 2);
+  if (Math.abs(v * 2 - t) > 1e-6) return v.toFixed(2);
+  if (t % 2 === 0) return String(t / 2);
+  const w = (t - Math.sign(t)) / 2;
+  const s = t < 0 ? "−" : "";
+  return w === 0 ? s + "½" : s + Math.abs(w) + "½";
+}
+function interceptStr(h) { // 1/h
+  const s = h < 0 ? "−" : "", a = Math.abs(h);
+  return a === 1 ? s + "1" : s + "1/" + a;
+}
+const idxHTML = n => n < 0 ? `<span class="ov">${-n}</span>` : String(n);
+const hklHTML = (h,k,l) => `(${idxHTML(h)}${idxHTML(k)}${idxHTML(l)})`;
+const gcd = (a,b) => b ? gcd(b, a % b) : Math.abs(a);
+
+// ---------- 面と箱の交わり ----------
+// 分率座標の箱 [lo, hi]^3 と平面 h x + k y + l z = d の交わりを多角形（分率座標）で返す
+function planeBox(h, k, l, d, lo, hi) {
+  const corners = [];
+  for (let i = 0; i < 8; i++) corners.push([i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]]);
+  const edges = [[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]];
+  const f = p => h*p[0] + k*p[1] + l*p[2] - d;
+  const pts = [];
+  const pushU = p => { if (!pts.some(q => Math.hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]) < 1e-7)) pts.push(p); };
+  for (const [a, b] of edges) {
+    const fa = f(corners[a]), fb = f(corners[b]);
+    if (Math.abs(fa) < 1e-9) pushU(corners[a]);
+    if (Math.abs(fb) < 1e-9) pushU(corners[b]);
+    if (fa * fb < -1e-18) { const t = fa / (fa - fb); pushU(add(corners[a], mul(sub(corners[b], corners[a]), t))); }
+  }
+  if (pts.length < 3) return null;
+  // 平面内で角度順に並べる（分率座標のまま法線 (h,k,l) で並べても順序は保たれる）
+  const c = mul(pts.reduce((s, p) => add(s, p), [0,0,0]), 1 / pts.length);
+  const nrm = norm([h, k, l]);
+  let u = norm(sub(pts[0], c)); const v = cross(nrm, u);
+  pts.sort((p, q) => Math.atan2(dot(sub(p,c), v), dot(sub(p,c), u)) - Math.atan2(dot(sub(q,c), v), dot(sub(q,c), u)));
+  return pts;
+}
+
+// ---------- 描画 ----------
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+let W = 0, Hc = 0, DPR = 1, picks = [];
+
+function resize() {
+  const r = cv.getBoundingClientRect();
+  DPR = window.devicePixelRatio || 1;
+  W = r.width; Hc = r.height;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(Hc * DPR);
+  draw();
+}
+
+function setView(name) {
+  const c = frac2cart;
+  if (name === "100") S.V = lookAt(c([1,0,0]), c([0,0,1]));
+  else if (name === "111") S.V = lookAt(c([1,1,1]), c([0,0,1]));
+  else if (name === "111side") S.V = lookAt(c([1,-1,0]), c([1,1,1]));
+  else S.V = lookAt([2.2, 1.0, 0.9], [0,0,1]);
+  draw();
+}
+
+function shade(hex, f) { // f>0 明るく, f<0 暗く
+  const n = parseInt(hex.slice(1), 16);
+  let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const t = f > 0 ? 255 : 0, a = Math.abs(f);
+  r = Math.round(r + (t - r) * a); g = Math.round(g + (t - g) * a); b = Math.round(b + (t - b) * a);
+  return `rgb(${r},${g},${b})`;
+}
+
+function draw() {
+  if (!S.V) return;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, Hc);
+
+  const practice = S.mode === "practice";
+  const n = practice ? 1 : S.n;
+  const center = frac2cart([n/2, n/2, n/2]);
+  const scale = Math.min(W, Hc) * 0.42 / (n * 0.95) * S.zoom;
+  const cx = W / 2, cy = Hc / 2 + (W < 500 ? 10 : 0);
+  const proj = cart => {
+    const s = matVec(S.V, sub(cart, center));
+    return { x: cx + s[0] * scale, y: cy - s[1] * scale, z: s[2] };
+  };
+  const P = f => proj(frac2cart(f));
+
+  const items = []; // {z, draw}
+  picks = [];
+
+  // 単位胞の枠
+  if (S.showCell || practice) {
+    const cellEdges = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+      const o = [i, j, k];
+      const E = [[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0]],[[0,0,1],[1,0,1]],[[0,1,1],[1,1,1]],
+                 [[0,0,0],[0,1,0]],[[1,0,0],[1,1,0]],[[0,0,1],[0,1,1]],[[1,0,1],[1,1,1]],
+                 [[0,0,0],[0,0,1]],[[1,0,0],[1,0,1]],[[0,1,0],[0,1,1]],[[1,1,0],[1,1,1]]];
+      for (const [a, b] of E) cellEdges.push([add(o, a), add(o, b)]);
+    }
+    const seen = new Set();
+    for (const [a, b] of cellEdges) {
+      const key = keyOf(a) + "|" + keyOf(b);
+      if (seen.has(key)) continue; seen.add(key);
+      const pa = P(a), pb = P(b);
+      const first = a.every(v => v < 1 + EPS) && b.every(v => v < 1 + EPS);
+      items.push({ z: (pa.z + pb.z) / 2 - 0.001, draw: () => {
+        ctx.strokeStyle = first ? "rgba(40,40,40,.85)" : "rgba(80,80,80,.35)";
+        ctx.lineWidth = first ? 1.6 : 1;
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+      }});
+    }
+  }
+
+  // 軸 a, b, c
+  const O = practice && S.q ? S.q.origin : [0,0,0];
+  const axisLen = practice ? 1.25 : 0.0;
+  if (practice) {
+    const names = ["a", "b", "c"];
+    for (let i = 0; i < 3; i++) {
+      const dir = [0,0,0]; dir[i] = 1;
+      const outward = O[i] > 0.5; // 原点が箱の反対側の頂点にあると +方向は箱の外へ向く
+      const tip = add(O, mul(dir, outward ? 0.45 : axisLen));
+      const p0 = P(O), p1 = P(tip);
+      items.push({ z: 99, draw: () => {
+        ctx.strokeStyle = "#2f5d8a"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+        ctx.fillStyle = "#2f5d8a"; ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p1.x - 10*Math.cos(ang - 0.4), p1.y - 10*Math.sin(ang - 0.4));
+        ctx.lineTo(p1.x - 10*Math.cos(ang + 0.4), p1.y - 10*Math.sin(ang + 0.4));
+        ctx.fill();
+        ctx.font = "bold 16px sans-serif"; ctx.fillText(names[i], p1.x + 8*Math.cos(ang) - 4, p1.y + 8*Math.sin(ang) + 5);
+      }});
+    }
+    const po = P(O);
+    items.push({ z: 100, draw: () => {
+      ctx.fillStyle = "#2f5d8a"; ctx.beginPath(); ctx.arc(po.x, po.y, 5, 0, 7); ctx.fill();
+      ctx.font = "bold 16px sans-serif"; ctx.fillText("O", po.x - 18, po.y + 16);
+    }});
+  } else {
+    // 観察モード：原点に小さく a, b, c を表示
+    const names = ["a", "b", "c"];
+    for (let i = 0; i < 3; i++) {
+      const dir = [0,0,0]; dir[i] = 1;
+      const p0 = P([0,0,0]), p1 = P(mul(dir, 0.35));
+      items.push({ z: 98, draw: () => {
+        ctx.strokeStyle = "#2f5d8a"; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        ctx.fillStyle = "#2f5d8a"; ctx.font = "bold 15px sans-serif";
+        const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+        ctx.fillText(names[i], p1.x + 8*Math.cos(ang) - 4, p1.y + 8*Math.sin(ang) + 5);
+      }});
+    }
+  }
+
+  // 回転対称軸
+  if (S.showAxes && !practice) {
+    const mid = [n/2, n/2, n/2];
+    const axes = [];
+    const bodyDiag = isCubic() ? [[1,1,1],[-1,1,1],[1,-1,1],[1,1,-1]] : [[1,1,1]];
+    for (const d of bodyDiag) axes.push({ d, fold: 3, color: "#c0392b" });
+    if (isCubic()) for (const d of [[1,0,0],[0,1,0],[0,0,1]]) axes.push({ d, fold: 4, color: "#1f6fb2" });
+    for (const ax of axes) {
+      const ext = n * (ax.fold === 3 ? 0.62 : 0.8);
+      const a = add(mid, mul(ax.d, ext)), b = add(mid, mul(ax.d, -ext));
+      const pa = P(a), pb = P(b);
+      items.push({ z: 50, draw: () => {
+        ctx.setLineDash([7, 5]); ctx.strokeStyle = ax.color; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = ax.color; ctx.font = "bold 14px sans-serif";
+        ctx.fillText(ax.fold + "回軸", pa.x + 4, pa.y - 4);
+      }});
+    }
+  }
+
+  // ミラー指数の面
+  const planes = [];
+  if (practice && S.q) {
+    planes.push({ poly: S.q.poly, color: "rgba(230,120,30,.42)", stroke: "#d06010" });
+  } else if (S.planeOn && (S.h || S.k || S.l)) {
+    const { h, k, l } = S;
+    if (S.family) {
+      const vals = [];
+      for (let i = 0; i < 8; i++) vals.push(h*(i&1?n:0) + k*(i&2?n:0) + l*(i&4?n:0));
+      const lo = Math.ceil(Math.min(...vals) - 1e-9), hi = Math.floor(Math.max(...vals) + 1e-9);
+      for (let d = lo; d <= hi; d++) {
+        const poly = planeBox(h, k, l, d, [0,0,0], [n,n,n]);
+        if (poly) planes.push({ poly, color: "rgba(230,120,30,.22)", stroke: "rgba(208,96,16,.8)" });
+      }
+    } else {
+      const o = [h < 0 ? 1 : 0, k < 0 ? 1 : 0, l < 0 ? 1 : 0];
+      const d = 1 + h*o[0] + k*o[1] + l*o[2];
+      const poly = planeBox(h, k, l, d, [0,0,0], [1,1,1]);
+      if (poly) planes.push({ poly, color: "rgba(230,120,30,.42)", stroke: "#d06010", origin: o });
+    }
+  }
+  for (const pl of planes) {
+    const pts = pl.poly.map(P);
+    const zc = pts.reduce((s, p) => s + p.z, 0) / pts.length;
+    items.push({ z: zc, draw: () => {
+      ctx.fillStyle = pl.color; ctx.strokeStyle = pl.stroke; ctx.lineWidth = 1.6;
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    }});
+    // 切片の表示（観察モードの単独表示、練習モードのヒント）
+    const showIntercept = (pl.origin && !practice) || (practice && (S.hintOn || S.revealed));
+    if (showIntercept) {
+      const o = practice ? S.q.origin : pl.origin;
+      const hkl = practice ? S.q.hkl : [S.h, S.k, S.l];
+      const names = ["a", "b", "c"];
+      for (let i = 0; i < 3; i++) {
+        if (!hkl[i]) continue;
+        const dir = [0,0,0]; dir[i] = 1 / hkl[i];
+        const pt = add(o, dir), pp = P(pt);
+        items.push({ z: 101, draw: () => {
+          ctx.fillStyle = "#d06010"; ctx.beginPath(); ctx.arc(pp.x, pp.y, 5, 0, 7); ctx.fill();
+          ctx.font = "bold 14px sans-serif"; ctx.fillStyle = "#8a3d00";
+          ctx.fillText(names[i] + " 切片 " + interceptStr(hkl[i]), pp.x + 7, pp.y - 7);
+        }});
+      }
+      if (!practice) {
+        const po = P(o);
+        items.push({ z: 101, draw: () => {
+          ctx.strokeStyle = "#8a3d00"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(po.x, po.y, 7, 0, 7); ctx.stroke();
+          ctx.fillStyle = "#8a3d00"; ctx.font = "bold 13px sans-serif"; ctx.fillText("O′", po.x - 22, po.y + 16);
+        }});
+      }
+    }
+  }
+
+  // 原子と格子点
+  if (!practice) {
+    const { atoms, lpts } = genSites(n);
+    const countOn = S.count && n === 1;
+    if (S.showAtoms) {
+      for (const a of atoms) {
+        const e = ELEMENTS[a.el], p = P(a.f), r = e.r * scale * (S.small ? 0.45 : 1);
+        const pt = countOn ? posType(a.f) : null;
+        const sel = S.selected && keyOf(S.selected.f) === keyOf(a.f);
+        items.push({ z: p.z, draw: () => {
+          const g = ctx.createRadialGradient(p.x - r*0.35, p.y - r*0.35, r*0.1, p.x, p.y, r);
+          g.addColorStop(0, shade(e.color, 0.55)); g.addColorStop(0.7, e.color); g.addColorStop(1, shade(e.color, -0.35));
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill();
+          if (pt !== null) { ctx.strokeStyle = POS_COLORS[pt]; ctx.lineWidth = Math.max(3, r * 0.22); ctx.stroke(); }
+          if (sel) { ctx.strokeStyle = "#000"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, 7); ctx.stroke(); }
+        }});
+        picks.push({ x: p.x, y: p.y, r, z: p.z, atom: a });
+      }
+    }
+    if (S.showLattice) {
+      for (const L of lpts) {
+        const p = P(L);
+        items.push({ z: 1000 + p.z, draw: () => {
+          ctx.fillStyle = "#111"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, 7); ctx.fill(); ctx.stroke();
+        }});
+      }
+    }
+  } else {
+    // 練習モードは格子点（単純立方）だけを表示
+    for (let i = 0; i < 8; i++) {
+      const p = P([i&1, (i>>1)&1, (i>>2)&1]);
+      items.push({ z: p.z, draw: () => { ctx.fillStyle = "#333"; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 7); ctx.fill(); }});
+    }
+  }
+
+  items.sort((a, b) => a.z - b.z);
+  for (const it of items) it.draw();
+
+  updateOverlay();
+}
+
+// ---------- オーバーレイ・情報表示 ----------
+function updateOverlay() {
+  const t = document.getElementById("ovTitle"), s = document.getElementById("ovSym");
+  if (S.mode === "practice") {
+    t.textContent = "練習：ミラー指数";
+    s.textContent = "立方晶の単位胞（a = b = c、すべて 90°）";
+    return;
+  }
+  t.textContent = STRUCTS[S.struct].name + (isCubic() ? "" : "（[111] 方向につぶした形）");
+  s.innerHTML = isCubic()
+    ? "立方晶系：4回軸 3本・3回軸 4本"
+    : "三方晶系：3回軸 1本だけ（4回軸は消えた）";
+}
+
+function showInfo(atom) {
+  const box = document.getElementById("info");
+  if (!atom) { box.style.display = "none"; return; }
+  const f = atom.f.map(fracStr).join(", ");
+  let html = `<b>${ELEMENTS[atom.el].label}</b>　分率座標 (${f})`;
+  if (S.count && S.n === 1) {
+    const pt = posType(atom.f);
+    html += `<br>単位胞の${POS_NAMES[pt]}にある → この単位胞に属するのは <b>${pt === 0 ? "1" : "1/" + (1/POS_SHARE[pt])}</b> 個分`;
+  }
+  if (S.n > 1 && atom.f.some(v => v > 1 + EPS)) {
+    const red = atom.f.map(v => { let w = v % 1; if (w < 0) w += 1; return w; });
+    html += `<br><span class="note">1つ目の単位胞に平行移動すると (${red.map(fracStr).join(", ")})</span>`;
+  }
+  box.innerHTML = html; box.style.display = "block";
+}
+
+function updateCountTable() {
+  const box = document.getElementById("countBox"), tbl = document.getElementById("countTable");
+  const on = S.count && S.n === 1;
+  box.classList.toggle("hidden", !on);
+  if (!on) return;
+  const { atoms } = genSites(1);
+  const els = [...new Set(atoms.map(a => a.el))];
+  let html = "<tr><th></th>" + [3,2,1,0].map(t => `<th>${POS_NAMES[t]}</th>`).join("") + "<th>合計</th></tr>";
+  for (const el of els) {
+    const cnt = { 3: 0, 2: 0, 1: 0, 0: 0 };
+    atoms.filter(a => a.el === el).forEach(a => cnt[posType(a.f)]++);
+    const total = [3,2,1,0].reduce((s, t) => s + cnt[t] * POS_SHARE[t], 0);
+    html += `<tr><th>${ELEMENTS[el].label}</th>` + [3,2,1,0].map(t => `<td>${cnt[t] ? cnt[t] + "×" + (t === 0 ? "1" : "1/" + (1/POS_SHARE[t])) : "–"}</td>`).join("") + `<td><b>${+total.toFixed(3)}</b></td></tr>`;
+  }
+  tbl.innerHTML = html;
+}
+
+function updatePlaneText() {
+  const el = document.getElementById("planeText");
+  if (!S.planeOn) { el.innerHTML = ""; return; }
+  const { h, k, l } = S;
+  if (!h && !k && !l) { el.innerHTML = "(000) という面はありません。"; return; }
+  const g = gcd(gcd(h, k), l);
+  let txt = `${hklHTML(h,k,l)} 面：`;
+  const ic = [h,k,l].map((v, i) => v ? `${"abc"[i]} 軸で ${interceptStr(v)}` : `${"abc"[i]} 軸に平行`).join("、");
+  txt += S.family ? "同じ向きで等間隔に並ぶ面の族を表示しています。" : `原点 O′ から見た切片は ${ic}。`;
+  if (g > 1) txt += `<br>${hklHTML(h,k,l)} は ${hklHTML(h/g,k/g,l/g)} と同じ向きで、面の間隔が 1/${g} の族です。`;
+  if (!S.family && (h < 0 || k < 0 || l < 0)) txt += "<br>負の指数があるので、原点 O′ を単位胞の別の頂点に移して描いています。";
+  el.innerHTML = txt;
+}
+
+// ---------- 練習モード ----------
+function newQuestion() {
+  const pool = S.level === "basic" ? [0, 1] : [-1, 0, 1, 2];
+  let hkl;
+  do {
+    hkl = [0,0,0].map(() => pool[Math.floor(Math.random() * pool.length)]);
+  } while ((!hkl[0] && !hkl[1] && !hkl[2]) || gcd(gcd(hkl[0], hkl[1]), hkl[2]) !== 1 ||
+           (S.q && S.q.hkl.join() === hkl.join()));
+  const origin = hkl.map(v => v < 0 ? 1 : 0);
+  const d = 1 + hkl[0]*origin[0] + hkl[1]*origin[1] + hkl[2]*origin[2];
+  const poly = planeBox(hkl[0], hkl[1], hkl[2], d, [0,0,0], [1,1,1]);
+  S.q = { hkl, origin, poly };
+  S.hintOn = false; S.revealed = false; S.counted = false;
+  ["ah","ak","al"].forEach(id => document.getElementById(id).value = "");
+  const fb = document.getElementById("feedback"); fb.className = "feedback"; fb.innerHTML = "";
+  draw();
+}
+function checkAnswer() {
+  const v = ["ah","ak","al"].map(id => document.getElementById(id).value.trim());
+  const fb = document.getElementById("feedback");
+  if (v.some(x => x === "" || isNaN(+x))) { fb.className = "feedback ng"; fb.innerHTML = "3つの数字をすべて入力してください。"; return; }
+  const a = v.map(Number), q = S.q.hkl;
+  const same = a.every((x, i) => x === q[i]);
+  const neg = a.every((x, i) => x === -q[i]);
+  const g = gcd(gcd(a[0], a[1]), a[2]);
+  const multiple = g > 1 && a.every((x, i) => x / g === q[i]);
+  let ok = false, msg = "";
+  if (same) { ok = true; msg = `正解です。${hklHTML(...q)}`; }
+  else if (neg) { ok = true; msg = `正解です（${hklHTML(...a)} は ${hklHTML(...q)} と平行な同じ族の面です）。この図の原点 O から読むと ${hklHTML(...q)} になります。`; }
+  else if (multiple) { msg = `向きは合っています。最小の整数比にしましょう（${hklHTML(...a)} → ?）。`; }
+  else { msg = "ちがいます。各軸との切片を読み、その逆数をとってみましょう。「ヒント」で切片を表示できます。"; }
+  if (!S.counted && !S.revealed) { S.counted = true; S.nTotal++; if (ok) S.nRight++; }
+  fb.className = "feedback " + (ok ? "ok" : "ng"); fb.innerHTML = msg;
+  updateScore();
+}
+function updateScore() { document.getElementById("score").textContent = `正解 ${S.nRight} ／ ${S.nTotal} 問`; }
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+function setMode(m) {
+  S.mode = m;
+  $("tabExplore").classList.toggle("active", m === "explore");
+  $("tabPractice").classList.toggle("active", m === "practice");
+  $("explorePanel").classList.toggle("hidden", m !== "explore");
+  $("practicePanel").classList.toggle("hidden", m !== "practice");
+  showInfo(null); S.selected = null;
+  if (m === "practice") {
+    S.savedAlpha = S.alpha; S.alpha = 90; CELL = cellVectors(90);
+    if (!S.q) newQuestion();
+    setView("default");
+  } else {
+    if (S.savedAlpha !== undefined) { S.alpha = S.savedAlpha; CELL = cellVectors(S.alpha); }
+    draw();
+  }
+}
+$("tabExplore").onclick = () => setMode("explore");
+$("tabPractice").onclick = () => setMode("practice");
+
+$("struct").onchange = e => { S.struct = e.target.value; S.selected = null; showInfo(null); $("structText").textContent = STRUCTS[S.struct].text; updateCountTable(); draw(); };
+$("showAtoms").onchange = e => { S.showAtoms = e.target.checked; draw(); };
+$("showLattice").onchange = e => { S.showLattice = e.target.checked; draw(); };
+$("showCell").onchange = e => { S.showCell = e.target.checked; draw(); };
+$("smallAtoms").onchange = e => { S.small = e.target.checked; draw(); };
+$("ncell").onchange = e => {
+  S.n = +e.target.value; S.selected = null; showInfo(null);
+  if (S.n > 1 && S.count) { S.count = false; $("countMode").checked = false; }
+  updateCountTable(); draw();
+};
+$("countMode").onchange = e => {
+  S.count = e.target.checked;
+  if (S.count && S.n !== 1) { S.n = 1; $("ncell").value = "1"; }
+  if (S.count) { S.showAtoms = true; $("showAtoms").checked = true; }
+  updateCountTable(); draw();
+};
+const readHKL = () => {
+  const clamp = v => Math.max(-3, Math.min(3, Math.round(+v || 0)));
+  S.h = clamp($("ph").value); S.k = clamp($("pk").value); S.l = clamp($("pl").value);
+  updatePlaneText(); draw();
+};
+["ph","pk","pl"].forEach(id => $(id).oninput = readHKL);
+$("planeOn").onchange = e => { S.planeOn = e.target.checked; updatePlaneText(); draw(); };
+$("planeFamily").onchange = e => { S.family = e.target.checked; updatePlaneText(); draw(); };
+document.querySelectorAll("[data-hkl]").forEach(b => b.onclick = () => {
+  const [h,k,l] = b.dataset.hkl.split(",");
+  $("ph").value = h; $("pk").value = k; $("pl").value = l;
+  S.planeOn = true; $("planeOn").checked = true; readHKL();
+});
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(b.dataset.view));
+const setAlpha = a => {
+  S.alpha = a; CELL = cellVectors(a);
+  $("alpha").value = a; $("alphaVal").textContent = (+a).toFixed(1) + "°";
+  draw();
+};
+$("alpha").oninput = e => setAlpha(+e.target.value);
+$("alphaCalcite").onclick = () => setAlpha(101.9);
+$("alphaReset").onclick = () => setAlpha(90);
+$("showAxes").onchange = e => { S.showAxes = e.target.checked; draw(); };
+
+document.querySelectorAll("input[name=level]").forEach(r => r.onchange = e => { S.level = e.target.value; newQuestion(); });
+$("check").onclick = checkAnswer;
+$("hint").onclick = () => { S.hintOn = true; draw(); };
+$("reveal").onclick = () => {
+  S.revealed = true;
+  const fb = $("feedback"); fb.className = "feedback ok";
+  fb.innerHTML = `答え：${hklHTML(...S.q.hkl)}<br>切片の逆数を並べたものです。`;
+  draw();
+};
+$("next").onclick = newQuestion;
+["ah","ak","al"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") checkAnswer(); }));
+
+$("zoomIn").onclick = () => { S.zoom = Math.min(3, S.zoom * 1.2); draw(); };
+$("zoomOut").onclick = () => { S.zoom = Math.max(0.4, S.zoom / 1.2); draw(); };
+cv.addEventListener("wheel", e => { e.preventDefault(); S.zoom = Math.max(0.4, Math.min(3, S.zoom * (e.deltaY < 0 ? 1.1 : 1/1.1))); draw(); }, { passive: false });
+
+// ドラッグで回転、タップで原子を選択
+let drag = null;
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }; });
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  const k = 0.008;
+  if (dx) S.V = matMul(S.V, rotAxis(S.V[1], dx * k));
+  if (dy) S.V = matMul(S.V, rotAxis(S.V[0], dy * k));
+  // 直交性を保つ
+  const z = norm(S.V[2]), x = norm(cross(S.V[1], z)), y = cross(z, x); S.V = [x, y, z];
+  draw();
+});
+cv.addEventListener("pointerup", e => {
+  if (drag && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5 && S.mode === "explore") {
+    const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const hit = picks.filter(p => Math.hypot(p.x - mx, p.y - my) <= Math.max(p.r, 8)).sort((a, b) => b.z - a.z)[0];
+    S.selected = hit ? hit.atom : null; showInfo(S.selected); draw();
+  }
+  drag = null;
+});
+
+// 初期化
+$("structText").textContent = STRUCTS[S.struct].text;
+window.addEventListener("resize", resize);
+setView("default");
+resize();
+updatePlaneText();
+
+// テスト用に内部状態を公開
+window.__lattice = { S, genSites, posType, planeBox, cellVectors };
+})();
+</script>
+</body>
+</html>
