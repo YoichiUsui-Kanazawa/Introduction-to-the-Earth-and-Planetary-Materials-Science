@@ -156,6 +156,8 @@
           <button id="alphaReset">元に戻す</button>
         </div>
         <label><input type="checkbox" id="showAxes">回転対称軸を表示</label>
+        <label><input type="checkbox" id="hexCell">三方晶系の軸で単位胞を取り直す</label>
+        <div class="note" id="hexText"></div>
         <p class="note">立方体の単位胞を [111] 方向（体対角線）につぶすと菱面体になります。分率座標は変わりません。</p>
       </fieldset>
     </div>
@@ -222,7 +224,7 @@ const S = {
   mode: "explore",
   struct: "nacl", n: 1, showAtoms: true, showLattice: false, showCell: true,
   small: false, count: false, planeOn: false, h: 1, k: 1, l: 1, family: false,
-  alpha: 90, showAxes: false,
+  alpha: 90, showAxes: false, hex: false,
   zoom: 1, selected: null,
   V: null,
   // 練習
@@ -288,6 +290,35 @@ function genSites(n) {
   }
   return { atoms, lpts };
 }
+// 三方晶系（六方の軸）の単位胞：c 軸 = [111]、a, b 軸は [111] に垂直で互いに 120°
+// 列ベクトル（立方晶の分率座標で表した a_h, b_h, c_h）
+const HEXAXES = {
+  P: [[1,-1,0], [0,1,-1], [1,1,1]],
+  F: [[H,-H,0], [0,H,-H], [1,1,1]],
+};
+const hexCols = () => HEXAXES[STRUCTS[S.struct].lattice];
+const hex2cub = f => { const C = hexCols(); return add(add(mul(C[0], f[0]), mul(C[1], f[1])), mul(C[2], f[2])); };
+function cub2hex(f) {
+  const [a, b, c] = hexCols(); // 列 a, b, c からなる行列の逆行列を掛ける
+  const det = dot(a, cross(b, c));
+  return [dot(cross(b, c), f) / det, dot(cross(c, a), f) / det, dot(cross(a, b), f) / det];
+}
+function genSitesHex(n) {
+  const st = STRUCTS[S.struct], lat = LATTICES[st.lattice];
+  const atoms = [], lpts = [], seenA = new Set(), seenL = new Set();
+  const R = 2 * n + 2;
+  for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) {
+    for (const lp of lat) {
+      const L = [i + lp[0], j + lp[1], k + lp[2]], Lh = cub2hex(L);
+      if (inBox(Lh, n)) { const key = keyOf(L); if (!seenL.has(key)) { seenL.add(key); lpts.push(L); } }
+      for (const b of st.basis) {
+        const P = add(L, b.p), Ph = cub2hex(P);
+        if (inBox(Ph, n)) { const key = keyOf(P); if (!seenA.has(key)) { seenA.add(key); atoms.push({ el: b.el, f: P, fh: Ph }); } }
+      }
+    }
+  }
+  return { atoms, lpts };
+}
 function posType(f) { // 1×1×1 の単位胞で、境界上にある座標の数（3:頂点, 2:稜, 1:面, 0:内部）
   return f.filter(v => Math.abs(v) < EPS || Math.abs(v - 1) < EPS).length;
 }
@@ -299,7 +330,18 @@ function fracStr(v) {
   if (t % 2 === 0) return String(t / 2);
   const w = (t - Math.sign(t)) / 2;
   const s = t < 0 ? "−" : "";
-  return w === 0 ? s + "½" : s + Math.abs(w) + "½";
+  return w === 0 ? s + "½" : ratStr(v); // 1 より大きいときは 3/2 のように書く
+}
+function ratStr(v) { // 1/2, 1/3, 1/6 などの分数で表す
+  for (const d of [1, 2, 3, 4, 6, 12]) {
+    const t = Math.round(v * d);
+    if (Math.abs(v * d - t) < 1e-6) {
+      if (d === 1) return String(t);
+      const g = gcd(t, d);
+      return (t < 0 ? "−" : "") + Math.abs(t / g) + "/" + (d / g);
+    }
+  }
+  return v.toFixed(3);
 }
 function interceptStr(h) { // 1/h
   const s = h < 0 ? "−" : "", a = Math.abs(h);
@@ -370,14 +412,19 @@ function draw() {
 
   const practice = S.mode === "practice";
   const n = practice ? 1 : S.n;
-  const center = frac2cart([n/2, n/2, n/2]);
-  const scale = Math.min(W, Hc) * 0.42 / (n * 0.95) * S.zoom;
+  const hex = S.hex && !practice;
+  const D = f => hex ? hex2cub(f) : f; // 表示する単位胞の分率座標 → 立方晶の分率座標
+  const center = frac2cart(D([n/2, n/2, n/2]));
+  let rad = 0;
+  for (let i = 0; i < 8; i++) rad = Math.max(rad, Math.hypot(...sub(frac2cart(D([i&1?n:0, i&2?n:0, i&4?n:0])), center)));
+  const scale = Math.min(W, Hc) * 0.383 / rad * S.zoom;
   const cx = W / 2, cy = Hc / 2 + (W < 500 ? 10 : 0);
   const proj = cart => {
     const s = matVec(S.V, sub(cart, center));
     return { x: cx + s[0] * scale, y: cy - s[1] * scale, z: s[2] };
   };
   const P = f => proj(frac2cart(f));
+  const PD = f => P(D(f));
 
   const items = []; // {z, draw}
   picks = [];
@@ -396,12 +443,25 @@ function draw() {
     for (const [a, b] of cellEdges) {
       const key = keyOf(a) + "|" + keyOf(b);
       if (seen.has(key)) continue; seen.add(key);
-      const pa = P(a), pb = P(b);
+      const pa = PD(a), pb = PD(b);
       const first = a.every(v => v < 1 + EPS) && b.every(v => v < 1 + EPS);
       items.push({ z: (pa.z + pb.z) / 2 - 0.001, draw: () => {
         ctx.strokeStyle = first ? "rgba(40,40,40,.85)" : "rgba(80,80,80,.35)";
         ctx.lineWidth = first ? 1.6 : 1;
         ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+      }});
+    }
+  }
+
+  if (hex && S.showCell) { // 元の（立方体・菱面体の）単位胞を破線で重ねる
+    const E = [[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0]],[[0,0,1],[1,0,1]],[[0,1,1],[1,1,1]],
+               [[0,0,0],[0,1,0]],[[1,0,0],[1,1,0]],[[0,0,1],[0,1,1]],[[1,0,1],[1,1,1]],
+               [[0,0,0],[0,0,1]],[[1,0,0],[1,0,1]],[[0,1,0],[0,1,1]],[[1,1,0],[1,1,1]]];
+    for (const [a, b] of E) {
+      const pa = P(a), pb = P(b);
+      items.push({ z: (pa.z + pb.z) / 2 - 0.002, draw: () => {
+        ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(120,120,120,.55)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]);
       }});
     }
   }
@@ -438,7 +498,10 @@ function draw() {
     const names = ["a", "b", "c"];
     for (let i = 0; i < 3; i++) {
       const dir = [0,0,0]; dir[i] = 1;
-      const p0 = P([0,0,0]), p1 = P(mul(dir, 0.35));
+      let v = dir;
+      if (hex) { const col = hexCols()[i]; v = mul(col, 0.42 / Math.hypot(...frac2cart(col))); }
+      else v = mul(dir, 0.35);
+      const p0 = P([0,0,0]), p1 = P(v);
       items.push({ z: 98, draw: () => {
         ctx.strokeStyle = "#2f5d8a"; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
@@ -451,7 +514,7 @@ function draw() {
 
   // 回転対称軸
   if (S.showAxes && !practice) {
-    const mid = [n/2, n/2, n/2];
+    const mid = D([n/2, n/2, n/2]);
     const axes = [];
     const bodyDiag = isCubic() ? [[1,1,1],[-1,1,1],[1,-1,1],[1,1,-1]] : [[1,1,1]];
     for (const d of bodyDiag) axes.push({ d, fold: 3, color: "#c0392b" });
@@ -474,7 +537,7 @@ function draw() {
   const planes = [];
   if (practice && S.q) {
     planes.push({ poly: S.q.poly, color: "rgba(230,120,30,.42)", stroke: "#d06010" });
-  } else if (S.planeOn && (S.h || S.k || S.l)) {
+  } else if (S.planeOn && !hex && (S.h || S.k || S.l)) {
     const { h, k, l } = S;
     if (S.family) {
       const vals = [];
@@ -527,8 +590,8 @@ function draw() {
 
   // 原子と格子点
   if (!practice) {
-    const { atoms, lpts } = genSites(n);
-    const countOn = S.count && n === 1;
+    const { atoms, lpts } = hex ? genSitesHex(n) : genSites(n);
+    const countOn = S.count && n === 1 && !hex;
     if (S.showAtoms) {
       for (const a of atoms) {
         const e = ELEMENTS[a.el], p = P(a.f), r = e.r * scale * (S.small ? 0.45 : 1);
@@ -575,7 +638,7 @@ function updateOverlay() {
     s.textContent = "立方晶の単位胞（a = b = c、すべて 90°）";
     return;
   }
-  t.textContent = STRUCTS[S.struct].name + (isCubic() ? "" : "（[111] 方向につぶした形）");
+  t.textContent = STRUCTS[S.struct].name + (isCubic() ? "" : "（[111] 方向につぶした形）") + (S.hex ? "｜単位胞：三方晶系の軸" : "");
   s.innerHTML = isCubic()
     ? "立方晶系：4回軸 3本・3回軸 4本"
     : "三方晶系：3回軸 1本だけ（4回軸は消えた）";
@@ -586,6 +649,11 @@ function showInfo(atom) {
   if (!atom) { box.style.display = "none"; return; }
   const f = atom.f.map(fracStr).join(", ");
   let html = `<b>${ELEMENTS[atom.el].label}</b>　分率座標 (${f})`;
+  if (atom.fh) {
+    html = `<b>${ELEMENTS[atom.el].label}</b>　三方晶系の軸での分率座標 (${atom.fh.map(ratStr).join(", ")})` +
+           `<br><span class="note">元の単位胞の軸では (${f})</span>`;
+    box.innerHTML = html; box.style.display = "block"; return;
+  }
   if (S.count && S.n === 1) {
     const pt = posType(atom.f);
     html += `<br>単位胞の${POS_NAMES[pt]}にある → この単位胞に属するのは <b>${pt === 0 ? "1" : "1/" + (1/POS_SHARE[pt])}</b> 個分`;
@@ -612,6 +680,22 @@ function updateCountTable() {
     html += `<tr><th>${ELEMENTS[el].label}</th>` + [3,2,1,0].map(t => `<td>${cnt[t] ? cnt[t] + "×" + (t === 0 ? "1" : "1/" + (1/POS_SHARE[t])) : "–"}</td>`).join("") + `<td><b>${+total.toFixed(3)}</b></td></tr>`;
   }
   tbl.innerHTML = html;
+}
+
+function updateHexText() {
+  const el = document.getElementById("hexText");
+  if (!S.hex) { el.innerHTML = ""; return; }
+  const [a, b, c] = hexCols().map(frac2cart);
+  const la = Math.hypot(...a), lc = Math.hypot(...c);
+  const gam = Math.acos(dot(a, b) / (la * Math.hypot(...b))) * 180 / Math.PI;
+  const { atoms } = genSitesHex(1);
+  const inner = atoms.filter(x => x.fh.every(v => v > EPS && v < 1 - EPS));
+  el.innerHTML =
+    `c 軸を元の [111]（3回軸）にとり、a, b 軸をそれに垂直に 120° でとった単位胞（実線）。破線は元の単位胞。<br>` +
+    `a = b、γ = ${gam.toFixed(1)}°、c / a = ${(lc / la).toFixed(3)}` +
+    `<br>単位胞の内部にも格子点が2つあります（菱面体格子）。「格子点」を表示すると確かめられます。` +
+    (S.struct === "nacl" ? `<br>元の単位胞の (100) 面（へき開面）は、この軸では (102) になります。実際の方解石では CO<sub>3</sub> の向きが層ごとに反転するので c 軸がこの2倍になり（a = 4.99 Å, c = 17.06 Å）、へき開面は (104) と書かれます。` : "") +
+    `<br>ミラー指数の面は元の単位胞の軸でのみ表示します（この表示中は非表示）。`;
 }
 
 function updatePlaneText() {
@@ -686,7 +770,7 @@ function setMode(m) {
 $("tabExplore").onclick = () => setMode("explore");
 $("tabPractice").onclick = () => setMode("practice");
 
-$("struct").onchange = e => { S.struct = e.target.value; S.selected = null; showInfo(null); $("structText").textContent = STRUCTS[S.struct].text; updateCountTable(); draw(); };
+$("struct").onchange = e => { S.struct = e.target.value; S.selected = null; showInfo(null); $("structText").textContent = STRUCTS[S.struct].text; updateCountTable(); updateHexText(); draw(); };
 $("showAtoms").onchange = e => { S.showAtoms = e.target.checked; draw(); };
 $("showLattice").onchange = e => { S.showLattice = e.target.checked; draw(); };
 $("showCell").onchange = e => { S.showCell = e.target.checked; draw(); };
@@ -719,12 +803,18 @@ document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => setView(
 const setAlpha = a => {
   S.alpha = a; CELL = cellVectors(a);
   $("alpha").value = a; $("alphaVal").textContent = (+a).toFixed(1) + "°";
-  draw();
+  updateHexText(); draw();
 };
 $("alpha").oninput = e => setAlpha(+e.target.value);
 $("alphaCalcite").onclick = () => setAlpha(101.9);
 $("alphaReset").onclick = () => setAlpha(90);
 $("showAxes").onchange = e => { S.showAxes = e.target.checked; draw(); };
+$("hexCell").onchange = e => {
+  S.hex = e.target.checked; S.selected = null; showInfo(null);
+  $("countMode").disabled = S.hex;
+  if (S.hex && S.count) { S.count = false; $("countMode").checked = false; updateCountTable(); }
+  updateHexText(); draw();
+};
 
 document.querySelectorAll("input[name=level]").forEach(r => r.onchange = e => { S.level = e.target.value; newQuestion(); });
 $("check").onclick = checkAnswer;
@@ -773,7 +863,7 @@ resize();
 updatePlaneText();
 
 // テスト用に内部状態を公開
-window.__lattice = { S, genSites, posType, planeBox, cellVectors };
+window.__lattice = { S, genSites, genSitesHex, cub2hex, hex2cub, posType, planeBox, cellVectors };
 })();
 </script>
 </body>
