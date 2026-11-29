@@ -414,9 +414,10 @@ function draw() {
   const n = practice ? 1 : S.n;
   const hex = S.hex && !practice;
   const D = f => hex ? hex2cub(f) : f; // 表示する単位胞の分率座標 → 立方晶の分率座標
-  const center = frac2cart(D([n/2, n/2, n/2]));
+  // 表示の中心と倍率は、単位胞を取り直しても原子が動かないよう、常に元の単位胞の並びから決める
+  const center = frac2cart([n/2, n/2, n/2]);
   let rad = 0;
-  for (let i = 0; i < 8; i++) rad = Math.max(rad, Math.hypot(...sub(frac2cart(D([i&1?n:0, i&2?n:0, i&4?n:0])), center)));
+  for (let i = 0; i < 8; i++) rad = Math.max(rad, Math.hypot(...sub(frac2cart([i&1?n:0, i&2?n:0, i&4?n:0]), center)));
   const scale = Math.min(W, Hc) * 0.383 / rad * S.zoom;
   const cx = W / 2, cy = Hc / 2 + (W < 500 ? 10 : 0);
   const proj = cart => {
